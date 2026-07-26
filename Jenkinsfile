@@ -4,7 +4,7 @@ pipeline {
         githubPush()
     }
     environment {
-        AWS_ACCOUNT_ID = "445842764710"
+        AWS_ACCOUNT_ID = "279078306727"
         REGION = "ap-south-1"
         ECR_URL = "${AWS_ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com"
         BRANCH_NAME = "${env.BRANCH_NAME}"
@@ -20,7 +20,7 @@ pipeline {
     }
 
     tools {
-        maven 'maven_3.9.11'
+        maven 'mvn_3.9.16'
     }
 
     stages {
