@@ -19,11 +19,11 @@ pipeline {
     }
 
     tools {
-        maven 'maven_3.9.16'
+        maven 'mvn_3.9.16'
     }
 
     environment {
-        AWS_ACCOUNT_ID = "445842764710"
+        AWS_ACCOUNT_ID = "279078306727"
         REGION = "ap-south-1"
         REPOSITORY = "mshopping"
         ECR_URL = "${AWS_ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com"
@@ -59,8 +59,8 @@ pipeline {
                 stage('Deploy DEV') {
                     steps {
                         sh '''
-                        kubectl set image deployment/dev-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${DEV_IMAGE_TAG} -n dev-mshopping
-                        kubectl rollout status deployment/dev-mshopping-deployment -n dev-mshopping --timeout=300s
+                        kubectl set image deployment/dev-mshopping-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${DEV_IMAGE_TAG} -n dev-mshopping
+                        kubectl rollout status deployment/dev-mshopping-mshopping-deployment -n dev-mshopping --timeout=300s
                         '''
                     }
                 }
@@ -70,7 +70,7 @@ pipeline {
                         script {
                             def changed = sh(script: "git diff --name-only HEAD^ HEAD | grep -q 'kubernetes/dev/06-configmap.yaml'", returnStatus: true)
                             if (changed == 0) {
-                                sh 'kubectl rollout restart deployment/dev-mshopping-deployment -n dev-mshopping'
+                                sh 'kubectl rollout restart deployment/dev-mshopping-mshopping-deployment -n dev-mshopping'
                             }
                         }
                     }
@@ -124,8 +124,8 @@ pipeline {
                         sh "docker tag ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG} ${ECR_URL}/${REPOSITORY}:${target}"
                         sh "docker push ${ECR_URL}/${REPOSITORY}:${target}"
 
-                        sh "kubectl set image deployment/prod-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${target} -n prod-mshopping"
-                        sh "kubectl rollout status deployment/prod-mshopping-deployment -n prod-mshopping --timeout=300s"
+                        sh "kubectl set image deployment/prod-mshopping-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${target} -n prod-mshopping"
+                        sh "kubectl rollout status deployment/prod-mshopping-mshopping-deployment -n prod-mshopping --timeout=300s"
                     }
                 }
             }
