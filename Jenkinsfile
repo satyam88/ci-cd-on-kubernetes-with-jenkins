@@ -19,7 +19,7 @@ pipeline {
     }
 
     tools {
-        maven 'mvn_3.9.16'
+        maven 'maven_3.9.16'
     }
 
     environment {
