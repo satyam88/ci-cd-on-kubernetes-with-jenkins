@@ -23,7 +23,7 @@ pipeline {
     }
 
     environment {
-        AWS_ACCOUNT_ID = "279078306727"
+        AWS_ACCOUNT_ID = "445842764710"
         REGION = "ap-south-1"
         REPOSITORY = "mshopping"
         ECR_URL = "${AWS_ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com"
