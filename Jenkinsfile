@@ -164,7 +164,34 @@ pipeline {
                         sh "docker tag ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG} ${ECR_URL}/${REPOSITORY}:${target}"
                         sh "docker push ${ECR_URL}/${REPOSITORY}:${target}"
 
-                        sh "kubectl set image deployment/preprod-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${target} -n preprod-mshopping"
+                        def deploymentExists = sh(
+                            script: "kubectl get deployment preprod-mshopping-deployment -n preprod-mshopping >/dev/null 2>&1",
+                            returnStatus: true
+                        )
+
+                        if (deploymentExists != 0) {
+
+                            echo "========================================="
+                            echo "First Deployment Detected (PREPROD)"
+                            echo "Creating Kubernetes Resources..."
+                            echo "========================================="
+
+                            sh """
+                                sed -i 's|<latest>|${target}|g' kubernetes/preprod/05-deployment.yaml
+
+                                kubectl apply -f kubernetes/preprod/
+                            """
+
+                        } else {
+
+                            echo "========================================="
+                            echo "Deployment Exists (PREPROD)"
+                            echo "Updating Docker Image..."
+                            echo "========================================="
+
+                            sh "kubectl set image deployment/preprod-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${target} -n preprod-mshopping"
+                        }
+
                         sh "kubectl rollout status deployment/preprod-mshopping-deployment -n preprod-mshopping --timeout=300s"
                     }
                 }
@@ -189,7 +216,34 @@ pipeline {
                         sh "docker tag ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG} ${ECR_URL}/${REPOSITORY}:${target}"
                         sh "docker push ${ECR_URL}/${REPOSITORY}:${target}"
 
-                        sh "kubectl set image deployment/prod-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${target} -n prod-mshopping"
+                        def deploymentExists = sh(
+                            script: "kubectl get deployment prod-mshopping-deployment -n prod-mshopping >/dev/null 2>&1",
+                            returnStatus: true
+                        )
+
+                        if (deploymentExists != 0) {
+
+                            echo "========================================="
+                            echo "First Deployment Detected (PROD)"
+                            echo "Creating Kubernetes Resources..."
+                            echo "========================================="
+
+                            sh """
+                                sed -i 's|<latest>|${target}|g' kubernetes/prod/05-deployment.yaml
+
+                                kubectl apply -f kubernetes/prod/
+                            """
+
+                        } else {
+
+                            echo "========================================="
+                            echo "Deployment Exists (PROD)"
+                            echo "Updating Docker Image..."
+                            echo "========================================="
+
+                            sh "kubectl set image deployment/prod-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${target} -n prod-mshopping"
+                        }
+
                         sh "kubectl rollout status deployment/prod-mshopping-deployment -n prod-mshopping --timeout=300s"
                     }
                 }
