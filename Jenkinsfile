@@ -1,197 +1,154 @@
+// Training Jenkinsfile template
+
 pipeline {
     agent any
+
     triggers {
         githubPush()
     }
-    environment {
-        AWS_ACCOUNT_ID = "279078306727"
-        REGION = "ap-south-1"
-        ECR_URL = "${AWS_ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com"
-        BRANCH_NAME = "${env.BRANCH_NAME}"
-        BUILD_NUMBER = "${env.BUILD_NUMBER}"
-        IMAGE_TAG = "${BRANCH_NAME}-mshopping-v.1.${BUILD_NUMBER}"
-        DEV_IMAGE_TAG = "dev-mshopping-v.1.${BUILD_NUMBER}"
-        PROD_IMAGE_TAG = "prod-mshopping-v.1.${BUILD_NUMBER}"
-        PREPROD_IMAGE_TAG = "preprod-mshopping-v.1.${BUILD_NUMBER}"
+
+    parameters {
+        string(name: 'IMAGE_TAG',
+               defaultValue: '',
+               description: 'Required only for preprod/prod')
     }
 
     options {
-        buildDiscarder(logRotator(numToKeepStr: '3', artifactNumToKeepStr: '3'))
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        timestamps()
     }
 
     tools {
         maven 'mvn_3.9.16'
     }
 
+    environment {
+        AWS_ACCOUNT_ID = "279078306727"
+        REGION = "ap-south-1"
+        REPOSITORY = "mshopping"
+        ECR_URL = "${AWS_ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com"
+        DEV_IMAGE_TAG = "dev-mshopping-v1.${BUILD_NUMBER}"
+    }
+
     stages {
-        stage('Build and Test for dev-mshopping') {
-            when {
-                branch 'dev'
-            }
+
+        stage('Build & Deploy DEV') {
+            when { branch 'dev' }
             stages {
-                stage('Code Compilation') {
-                    steps {
-                        echo 'Code Compilation in Progress!'
-                        sh 'mvn clean compile'
-                        echo 'Code Compilation Completed!'
-                    }
-                }
 
-                stage('Code QA Execution') {
+                stage('Build') {
                     steps {
-                        echo 'JUnit Test Execution in Progress!'
-                        sh 'mvn clean test'
-                        echo 'JUnit Test Execution Completed!'
-                    }
-                }
-
-                stage('Code Package') {
-                    steps {
-                        echo 'Packaging Code into WAR Artifact'
                         sh 'mvn clean package'
-                        echo 'WAR Artifact Created Successfully!'
                     }
                 }
 
-                stage('Build & Tag Docker Image') {
+                stage('Docker Build') {
                     steps {
-                        echo "Building Docker Image: ${ECR_URL}/mshopping:${DEV_IMAGE_TAG}"
-                        sh "docker build -t ${ECR_URL}/mshopping:${DEV_IMAGE_TAG} ."
-                        echo 'Docker Image Built Successfully!'
+                        sh 'docker build -t ${ECR_URL}/${REPOSITORY}:${DEV_IMAGE_TAG} .'
                     }
                 }
 
-                stage('Push Docker Image to Amazon ECR') {
+                stage('Push Image') {
                     steps {
-                        echo "Pushing Docker Image to ECR: ${ECR_URL}/mshopping:${DEV_IMAGE_TAG}"
                         withDockerRegistry([credentialsId: 'ecr:ap-south-1:ecr-credentials', url: "https://${ECR_URL}"]) {
-                            sh "docker push ${ECR_URL}/mshopping:${DEV_IMAGE_TAG}"
+                            sh 'docker push ${ECR_URL}/${REPOSITORY}:${DEV_IMAGE_TAG}'
                         }
-                        echo 'Docker Image Pushed to ECR Successfully!'
                     }
                 }
 
-                stage('Cleanup Local Docker Images') {
+                stage('Deploy DEV') {
                     steps {
-                        echo "Cleaning up local Docker images"
-                        sh """
-                            docker rmi ${ECR_URL}/mshopping:${DEV_IMAGE_TAG} || true
-                            docker image prune -f
-                        """
-                        echo "Local Docker images cleaned up successfully"
+                        sh '''
+                        kubectl set image deployment/dev-mshopping-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${DEV_IMAGE_TAG} -n dev-mshopping
+                        kubectl rollout status deployment/dev-mshopping-mshopping-deployment -n dev-mshopping --timeout=300s
+                        '''
                     }
                 }
-            }
-        }
 
-        stage('Tag Docker Image for preprod-mshopping-mshopping and prod-mshopping') {
-            when {
-                anyOf {
-                    branch 'preprod'
-                    branch 'prod'
-                }
-            }
-            steps {
-                script {
-                    def targetTag = BRANCH_NAME == 'prod' ? PROD_IMAGE_TAG : PREPROD_IMAGE_TAG
-                    def sourceTag = BRANCH_NAME == 'preprod' ? DEV_IMAGE_TAG : PREPROD_IMAGE_TAG
-                    def sourceImage = "${ECR_URL}/mshopping:${sourceTag}"
-                    def targetImage = "${ECR_URL}/mshopping:${targetTag}"
-
-                    echo "Pulling Source Image: ${sourceImage}"
-                    withDockerRegistry([credentialsId: 'ecr:ap-south-1:ecr-credentials', url: "https://${ECR_URL}"]) {
-                        def pullStatus = sh(script: "docker pull ${sourceImage}", returnStatus: true)
-                        if (pullStatus != 0) {
-                            error("Source image ${sourceImage} does not exist or failed to pull.")
+                stage('Restart if ConfigMap Changed') {
+                    steps {
+                        script {
+                            def changed = sh(script: "git diff --name-only HEAD^ HEAD | grep -q 'kubernetes/dev/06-configmap.yaml'", returnStatus: true)
+                            if (changed == 0) {
+                                sh 'kubectl rollout restart deployment/dev-mshopping-mshopping-deployment -n dev-mshopping'
+                            }
                         }
-                        echo "Tagging Source Image as Target: ${targetImage}"
-                        sh "docker tag ${sourceImage} ${targetImage}"
-                        echo "Pushing Target Image to ECR: ${targetImage}"
-                        sh "docker push ${targetImage}"
-                        echo "Cleaning Up Local Images"
-                        sh "docker rmi ${sourceImage} ${targetImage} || true"
                     }
                 }
             }
         }
 
-        stage('Deploy app to dev-mshopping env') {
-            when {
-                branch 'dev'
-            }
+        stage('Deploy PREPROD') {
+            when { branch 'preprod' }
             steps {
                 script {
-                    echo "Deploying to dev-mshopping Environment"
-                    def yamlFile = 'kubernetes/dev-mshopping/05-deployment.yaml'
+                    if (!params.IMAGE_TAG?.trim()) {
+                        error("IMAGE_TAG is mandatory")
+                    }
 
-                    sh """
-                        sed -i 's|<latest>|${DEV_IMAGE_TAG}|g' ${yamlFile}
-                        cat ${yamlFile} | grep ${DEV_IMAGE_TAG} || echo "Replacement failed in ${yamlFile}"
-                    """
-                    sh """
-                        kubectl --kubeconfig=/var/lib/jenkins/.kube/config apply -f kubernetes/dev-mshopping/
-                    """
+                    def target = params.IMAGE_TAG.replace("dev-","preprod-")
 
-                    def configMapChanged = sh(script: "git diff --name-only HEAD~1 | grep -q 'kubernetes/dev-mshopping/06-configmap.yaml'", returnStatus: true)
-                    if (configMapChanged == 0) {
-                        echo "ConfigMap changed, restarting pods"
-                        sh """
-                            kubectl --kubeconfig=/var/lib/jenkins/.kube/config rollout restart deployment dev-mshopping-mshopping-deployment -n dev-mshopping
-                        """
-                    } else {
-                        echo "No ConfigMap Changes, Skipping Pod Restart"
+                    withDockerRegistry([credentialsId: 'ecr:ap-south-1:ecr-credentials', url: "https://${ECR_URL}"]) {
+
+                        sh "docker manifest inspect ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG}"
+
+                        sh '''
+                        docker pull ${ECR_URL}/${REPOSITORY}:${IMAGE_TAG}
+                        '''
+
+                        sh "docker tag ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG} ${ECR_URL}/${REPOSITORY}:${target}"
+                        sh "docker push ${ECR_URL}/${REPOSITORY}:${target}"
+
+                        sh "kubectl set image deployment/preprod-mshopping-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${target} -n preprod-mshopping"
+                        sh "kubectl rollout status deployment/preprod-mshopping-mshopping-deployment -n preprod-mshopping --timeout=300s"
                     }
                 }
             }
         }
 
-        stage('Deploy app to preprod-mshopping-mshopping env') {
-            when {
-                branch 'preprod'
-            }
+        stage('Deploy PROD') {
+            when { branch 'prod' }
             steps {
+                input message: 'Deploy to Production?', ok: 'Deploy'
                 script {
-                    echo "Deploying to preprod-mshopping Environment"
-                    def yamlFile = 'kubernetes/preprod-mshopping/05-deployment.yaml'
+                    if (!params.IMAGE_TAG?.trim()) {
+                        error("IMAGE_TAG is mandatory")
+                    }
 
-                    sh """
-                        sed -i 's|<latest>|${PREPROD_IMAGE_TAG}|g' ${yamlFile}
-                        cat ${yamlFile} | grep ${PREPROD_IMAGE_TAG} || echo "Replacement failed in ${yamlFile}"
-                    """
-                    sh """
-                        kubectl --kubeconfig=/var/lib/jenkins/.kube/config apply -f kubernetes/preprod-mshopping/
-                    """
-                }
-            }
-        }
+                    def target = params.IMAGE_TAG.replace("preprod-","prod-")
 
-        stage('Deploy app to prod-mshopping env') {
-            when {
-                branch 'prod'
-            }
-            steps {
-                script {
-                    echo "Deploying to prod-mshopping Environment"
-                    def yamlFile = 'kubernetes/prod-mshopping/05-deployment.yaml'
+                    withDockerRegistry([credentialsId: 'ecr:ap-south-1:ecr-credentials', url: "https://${ECR_URL}"]) {
 
-                    sh """
-                        sed -i 's|<latest>|${PROD_IMAGE_TAG}|g' ${yamlFile}
-                        cat ${yamlFile} | grep ${PROD_IMAGE_TAG} || echo "Replacement failed in ${yamlFile}"
-                    """
-                    sh """
-                        kubectl --kubeconfig=/var/lib/jenkins/.kube/config apply -f kubernetes/prod-mshopping/
-                    """
+                        sh "docker manifest inspect ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG}"
+                        sh "docker pull ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG}"
+                        sh "docker tag ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG} ${ECR_URL}/${REPOSITORY}:${target}"
+                        sh "docker push ${ECR_URL}/${REPOSITORY}:${target}"
+
+                        sh "kubectl set image deployment/prod-mshopping-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${target} -n prod-mshopping"
+                        sh "kubectl rollout status deployment/prod-mshopping-mshopping-deployment -n prod-mshopping --timeout=300s"
+                    }
                 }
             }
         }
     }
 
     post {
-        success {
-            echo "Deployment to ${env.BRANCH_NAME} environment completed successfully"
-        }
         failure {
-            echo "Deployment to ${env.BRANCH_NAME} environment failed. Check logs for details."
+            script {
+                if (env.BRANCH_NAME == 'dev') {
+                    sh 'kubectl rollout undo deployment/dev-mshopping-mshopping-deployment -n dev-mshopping || true'
+                }
+                if (env.BRANCH_NAME == 'preprod') {
+                    sh 'kubectl rollout undo deployment/preprod-mshopping-mshopping-deployment -n preprod-mshopping || true'
+                }
+                if (env.BRANCH_NAME == 'prod') {
+                    sh 'kubectl rollout undo deployment/prod-mshopping-mshopping-deployment -n prod-mshopping || true'
+                }
+            }
+        }
+
+        always {
+            sh 'docker image prune -f || true'
         }
     }
 }
