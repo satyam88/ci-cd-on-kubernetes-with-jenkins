@@ -7,8 +7,14 @@ metadata:
     env: dev-mshopping
     app: mshopping
     layer: frontend
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
 spec:
   ingressClassName: nginx
+  tls:
+    - hosts:
+        - dev-mshopping.cloudcortex.in
+      secretName: dev-mshopping-tls
   rules:
     - host: dev-mshopping.cloudcortex.in
       http:

@@ -7,8 +7,14 @@ metadata:
     env: preprod-mshopping
     app: mshopping
     layer: frontend
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
 spec:
   ingressClassName: nginx
+  tls:
+    - hosts:
+        - dev-mshopping.cloudcortex.in
+      secretName: preprod-mshopping-tls
   rules:
     - host: preprod-mshopping.cloudcortex.in
       http:
