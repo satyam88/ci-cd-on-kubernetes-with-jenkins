@@ -39,18 +39,21 @@ spec:
               containerPort: 8080
           readinessProbe:
             httpGet:
-              path: /flights
+              path: /hello
               port: 8080
             initialDelaySeconds: 70
             periodSeconds: 10
+            timeoutSeconds: 5
             failureThreshold: 5
 
           livenessProbe:
             httpGet:
-              path: /flights
+              path: /hello
               port: 8080
             initialDelaySeconds: 90
             periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
 
           volumeMounts:
             - name: application-config
