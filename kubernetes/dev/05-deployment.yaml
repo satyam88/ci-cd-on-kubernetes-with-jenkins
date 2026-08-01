@@ -39,7 +39,7 @@ spec:
               containerPort: 8080
           readinessProbe:
             httpGet:
-              path: /hello
+              path: /api/hello
               port: 8080
             initialDelaySeconds: 70
             periodSeconds: 10
@@ -48,7 +48,7 @@ spec:
 
           livenessProbe:
             httpGet:
-              path: /hello
+              path: /api/hello
               port: 8080
             initialDelaySeconds: 90
             periodSeconds: 20
