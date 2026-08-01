@@ -58,19 +58,84 @@ pipeline {
 
                 stage('Deploy DEV') {
                     steps {
-                        sh '''
-                        kubectl set image deployment/dev-mshopping-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${DEV_IMAGE_TAG} -n dev-mshopping
-                        kubectl rollout status deployment/dev-mshopping-mshopping-deployment -n dev-mshopping --timeout=300s
-                        '''
+                        script {
+
+                            def deploymentExists = sh(
+                                script: "kubectl get deployment dev-mshopping-deployment -n dev-mshopping >/dev/null 2>&1",
+                                returnStatus: true
+                            )
+
+                            if (deploymentExists != 0) {
+
+                                echo "========================================="
+                                echo "First Deployment Detected"
+                                echo "Creating Kubernetes Resources..."
+                                echo "========================================="
+
+                                sh """
+                                    sed -i 's|<latest>|${DEV_IMAGE_TAG}|g' kubernetes/dev/05-deployment.yaml
+
+                                    kubectl apply -f kubernetes/dev/
+                                """
+
+                            } else {
+
+                                echo "========================================="
+                                echo "Deployment Exists"
+                                echo "Updating Docker Image..."
+                                echo "========================================="
+
+                                sh """
+                                    kubectl set image deployment/dev-mshopping-deployment \
+                                    mshopping=${ECR_URL}/${REPOSITORY}:${DEV_IMAGE_TAG} \
+                                    -n dev-mshopping
+                                """
+                            }
+
+                            sh """
+                                kubectl rollout status deployment/dev-mshopping-deployment \
+                                -n dev-mshopping \
+                                --timeout=300s
+                            """
+                        }
                     }
                 }
 
                 stage('Restart if ConfigMap Changed') {
                     steps {
                         script {
-                            def changed = sh(script: "git diff --name-only HEAD^ HEAD | grep -q 'kubernetes/dev/06-configmap.yaml'", returnStatus: true)
-                            if (changed == 0) {
-                                sh 'kubectl rollout restart deployment/dev-mshopping-mshopping-deployment -n dev-mshopping'
+
+                            def deploymentExists = sh(
+                                script: "kubectl get deployment dev-mshopping-deployment -n dev-mshopping >/dev/null 2>&1",
+                                returnStatus: true
+                            )
+
+                            if (deploymentExists == 0) {
+
+                                def changed = sh(
+                                    script: "git diff --name-only HEAD^ HEAD | grep -q 'kubernetes/dev/06-configmap.yaml'",
+                                    returnStatus: true
+                                )
+
+                                if (changed == 0) {
+
+                                    echo "ConfigMap Changed. Restarting Deployment..."
+
+                                    sh """
+                                        kubectl rollout restart deployment/dev-mshopping-deployment \
+                                        -n dev-mshopping
+                                    """
+
+                                    sh """
+                                        kubectl rollout status deployment/dev-mshopping-deployment \
+                                        -n dev-mshopping \
+                                        --timeout=300s
+                                    """
+
+                                } else {
+                                    echo "No ConfigMap Changes."
+                                }
+
                             }
                         }
                     }
@@ -99,8 +164,8 @@ pipeline {
                         sh "docker tag ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG} ${ECR_URL}/${REPOSITORY}:${target}"
                         sh "docker push ${ECR_URL}/${REPOSITORY}:${target}"
 
-                        sh "kubectl set image deployment/preprod-mshopping-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${target} -n preprod-mshopping"
-                        sh "kubectl rollout status deployment/preprod-mshopping-mshopping-deployment -n preprod-mshopping --timeout=300s"
+                        sh "kubectl set image deployment/preprod-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${target} -n preprod-mshopping"
+                        sh "kubectl rollout status deployment/preprod-mshopping-deployment -n preprod-mshopping --timeout=300s"
                     }
                 }
             }
@@ -124,8 +189,8 @@ pipeline {
                         sh "docker tag ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG} ${ECR_URL}/${REPOSITORY}:${target}"
                         sh "docker push ${ECR_URL}/${REPOSITORY}:${target}"
 
-                        sh "kubectl set image deployment/prod-mshopping-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${target} -n prod-mshopping"
-                        sh "kubectl rollout status deployment/prod-mshopping-mshopping-deployment -n prod-mshopping --timeout=300s"
+                        sh "kubectl set image deployment/prod-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${target} -n prod-mshopping"
+                        sh "kubectl rollout status deployment/prod-mshopping-deployment -n prod-mshopping --timeout=300s"
                     }
                 }
             }
@@ -136,13 +201,13 @@ pipeline {
         failure {
             script {
                 if (env.BRANCH_NAME == 'dev') {
-                    sh 'kubectl rollout undo deployment/dev-mshopping-mshopping-deployment -n dev-mshopping || true'
+                    sh 'kubectl rollout undo deployment/dev-mshopping-deployment -n dev-mshopping || true'
                 }
                 if (env.BRANCH_NAME == 'preprod') {
-                    sh 'kubectl rollout undo deployment/preprod-mshopping-mshopping-deployment -n preprod-mshopping || true'
+                    sh 'kubectl rollout undo deployment/preprod-mshopping-deployment -n preprod-mshopping || true'
                 }
                 if (env.BRANCH_NAME == 'prod') {
-                    sh 'kubectl rollout undo deployment/prod-mshopping-mshopping-deployment -n prod-mshopping || true'
+                    sh 'kubectl rollout undo deployment/prod-mshopping-deployment -n prod-mshopping || true'
                 }
             }
         }
