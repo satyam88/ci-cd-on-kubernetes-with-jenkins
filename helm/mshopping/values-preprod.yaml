@@ -1,0 +1,25 @@
+# Settings for the preprod environment. Anything in values.yaml can be overridden here.
+environment: preprod
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 80
+
+ingress:
+  host: preprod-mshopping.cloudcortex.in
+
+applicationProperties: |-
+  DB_URL=jdbc:mysql://dummy-db.dev.local:3306/mshopping
+  DB_USERNAME=dev_user
+  DB_PASSWORD=dev_password124
+
+  KAFKA_URL=dummy-kafka.dev.local:9092

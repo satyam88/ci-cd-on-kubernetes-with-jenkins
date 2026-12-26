@@ -10,7 +10,7 @@ pipeline {
     parameters {
         string(name: 'IMAGE_TAG',
                defaultValue: '',
-               description: 'Required only for preprod/prod')
+               description: 'PREPROD and PROD only: image tag built by the dev branch, e.g. dev-mshopping-v1.25')
     }
 
     options {
@@ -59,84 +59,7 @@ pipeline {
                 stage('Deploy DEV') {
                     steps {
                         script {
-
-                            def deploymentExists = sh(
-                                script: "kubectl get deployment dev-mshopping-deployment -n dev-mshopping >/dev/null 2>&1",
-                                returnStatus: true
-                            )
-
-                            if (deploymentExists != 0) {
-
-                                echo "========================================="
-                                echo "First Deployment Detected"
-                                echo "Creating Kubernetes Resources..."
-                                echo "========================================="
-
-                                sh """
-                                    sed -i 's|<latest>|${DEV_IMAGE_TAG}|g' kubernetes/dev/05-deployment.yaml
-
-                                    kubectl apply -f kubernetes/dev/
-                                """
-
-                            } else {
-
-                                echo "========================================="
-                                echo "Deployment Exists"
-                                echo "Updating Docker Image..."
-                                echo "========================================="
-
-                                sh """
-                                    kubectl set image deployment/dev-mshopping-deployment \
-                                    mshopping=${ECR_URL}/${REPOSITORY}:${DEV_IMAGE_TAG} \
-                                    -n dev-mshopping
-                                """
-                            }
-
-                            sh """
-                                kubectl rollout status deployment/dev-mshopping-deployment \
-                                -n dev-mshopping \
-                                --timeout=300s
-                            """
-                        }
-                    }
-                }
-
-                stage('Restart if ConfigMap Changed') {
-                    steps {
-                        script {
-
-                            def deploymentExists = sh(
-                                script: "kubectl get deployment dev-mshopping-deployment -n dev-mshopping >/dev/null 2>&1",
-                                returnStatus: true
-                            )
-
-                            if (deploymentExists == 0) {
-
-                                def changed = sh(
-                                    script: "git diff --name-only HEAD^ HEAD | grep -q 'kubernetes/dev/06-configmap.yaml'",
-                                    returnStatus: true
-                                )
-
-                                if (changed == 0) {
-
-                                    echo "ConfigMap Changed. Restarting Deployment..."
-
-                                    sh """
-                                        kubectl rollout restart deployment/dev-mshopping-deployment \
-                                        -n dev-mshopping
-                                    """
-
-                                    sh """
-                                        kubectl rollout status deployment/dev-mshopping-deployment \
-                                        -n dev-mshopping \
-                                        --timeout=300s
-                                    """
-
-                                } else {
-                                    echo "No ConfigMap Changes."
-                                }
-
-                            }
+                            helmDeploy('dev', env.DEV_IMAGE_TAG)
                         }
                     }
                 }
@@ -147,53 +70,18 @@ pipeline {
             when { branch 'preprod' }
             steps {
                 script {
-                    if (!params.IMAGE_TAG?.trim()) {
-                        error("IMAGE_TAG is mandatory")
+                    def devTag = params.IMAGE_TAG?.trim() ?: ''
+                    if (!(devTag ==~ /dev-mshopping-v1\.\d+/)) {
+                        error("IMAGE_TAG must be a tag built by the dev branch, e.g. dev-mshopping-v1.25 (got '${devTag}')")
                     }
-
-                    def target = params.IMAGE_TAG.replace("dev-","preprod-")
 
                     withDockerRegistry([credentialsId: 'ecr:ap-south-1:ecr-credentials', url: "https://${ECR_URL}"]) {
 
-                        sh "docker manifest inspect ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG}"
-
-                        sh '''
-                        docker pull ${ECR_URL}/${REPOSITORY}:${IMAGE_TAG}
-                        '''
-
-                        sh "docker tag ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG} ${ECR_URL}/${REPOSITORY}:${target}"
-                        sh "docker push ${ECR_URL}/${REPOSITORY}:${target}"
-
-                        def deploymentExists = sh(
-                            script: "kubectl get deployment preprod-mshopping-deployment -n preprod-mshopping >/dev/null 2>&1",
-                            returnStatus: true
-                        )
-
-                        if (deploymentExists != 0) {
-
-                            echo "========================================="
-                            echo "First Deployment Detected (PREPROD)"
-                            echo "Creating Kubernetes Resources..."
-                            echo "========================================="
-
-                            sh """
-                                sed -i 's|<latest>|${target}|g' kubernetes/preprod/05-deployment.yaml
-
-                                kubectl apply -f kubernetes/preprod/
-                            """
-
-                        } else {
-
-                            echo "========================================="
-                            echo "Deployment Exists (PREPROD)"
-                            echo "Updating Docker Image..."
-                            echo "========================================="
-
-                            sh "kubectl set image deployment/preprod-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${target} -n preprod-mshopping"
-                        }
-
-                        sh "kubectl rollout status deployment/preprod-mshopping-deployment -n preprod-mshopping --timeout=300s"
+                        // Fail early if this image does not exist in ECR
+                        sh "docker manifest inspect ${ECR_URL}/${REPOSITORY}:${devTag}"
                     }
+
+                    helmDeploy('preprod', devTag)
                 }
             }
         }
@@ -201,73 +89,44 @@ pipeline {
         stage('Deploy PROD') {
             when { branch 'prod' }
             steps {
-                input message: 'Deploy to Production?', ok: 'Deploy'
                 script {
-                    if (!params.IMAGE_TAG?.trim()) {
-                        error("IMAGE_TAG is mandatory")
+                    def devTag = params.IMAGE_TAG?.trim() ?: ''
+                    if (!(devTag ==~ /dev-mshopping-v1\.\d+/)) {
+                        error("IMAGE_TAG must be a tag built by the dev branch, e.g. dev-mshopping-v1.25 (got '${devTag}')")
                     }
 
-                    def target = params.IMAGE_TAG.replace("preprod-","prod-")
+                    input message: "Deploy ${devTag} to Production?", ok: 'Deploy'
 
                     withDockerRegistry([credentialsId: 'ecr:ap-south-1:ecr-credentials', url: "https://${ECR_URL}"]) {
 
-                        sh "docker manifest inspect ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG}"
-                        sh "docker pull ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG}"
-                        sh "docker tag ${ECR_URL}/${REPOSITORY}:${params.IMAGE_TAG} ${ECR_URL}/${REPOSITORY}:${target}"
-                        sh "docker push ${ECR_URL}/${REPOSITORY}:${target}"
-
-                        def deploymentExists = sh(
-                            script: "kubectl get deployment prod-mshopping-deployment -n prod-mshopping >/dev/null 2>&1",
-                            returnStatus: true
-                        )
-
-                        if (deploymentExists != 0) {
-
-                            echo "========================================="
-                            echo "First Deployment Detected (PROD)"
-                            echo "Creating Kubernetes Resources..."
-                            echo "========================================="
-
-                            sh """
-                                sed -i 's|<latest>|${target}|g' kubernetes/prod/05-deployment.yaml
-
-                                kubectl apply -f kubernetes/prod/
-                            """
-
-                        } else {
-
-                            echo "========================================="
-                            echo "Deployment Exists (PROD)"
-                            echo "Updating Docker Image..."
-                            echo "========================================="
-
-                            sh "kubectl set image deployment/prod-mshopping-deployment mshopping=${ECR_URL}/${REPOSITORY}:${target} -n prod-mshopping"
-                        }
-
-                        sh "kubectl rollout status deployment/prod-mshopping-deployment -n prod-mshopping --timeout=300s"
+                        // Fail early if this image does not exist in ECR
+                        sh "docker manifest inspect ${ECR_URL}/${REPOSITORY}:${devTag}"
                     }
+
+                    helmDeploy('prod', devTag)
                 }
             }
         }
     }
 
     post {
-        failure {
-            script {
-                if (env.BRANCH_NAME == 'dev') {
-                    sh 'kubectl rollout undo deployment/dev-mshopping-deployment -n dev-mshopping || true'
-                }
-                if (env.BRANCH_NAME == 'preprod') {
-                    sh 'kubectl rollout undo deployment/preprod-mshopping-deployment -n preprod-mshopping || true'
-                }
-                if (env.BRANCH_NAME == 'prod') {
-                    sh 'kubectl rollout undo deployment/prod-mshopping-deployment -n prod-mshopping || true'
-                }
-            }
-        }
-
         always {
             sh 'docker image prune -f || true'
         }
     }
+}
+
+// Installs or upgrades the Helm release for one environment (dev, preprod or prod).
+// --atomic waits for the rollout and rolls back automatically if it fails.
+def helmDeploy(String envName, String imageTag) {
+    sh """
+        helm upgrade --install ${envName}-mshopping helm/mshopping \\
+            -f helm/mshopping/values-${envName}.yaml \\
+            --set-string image.repository=${env.ECR_URL}/${env.REPOSITORY} \\
+            --set-string image.tag=${imageTag} \\
+            --namespace ${envName}-mshopping \\
+            --create-namespace \\
+            --atomic \\
+            --timeout 5m
+    """
 }

@@ -1,0 +1,66 @@
+# Defaults shared by every environment.
+# Environment-specific settings live in values-dev.yaml, values-preprod.yaml and values-prod.yaml.
+
+# Set by the environment files: dev, preprod or prod. Used in all resource names.
+environment: ""
+
+image:
+  repository: 445842764710.dkr.ecr.ap-south-1.amazonaws.com/mshopping
+  # Passed by Jenkins: --set-string image.tag=dev-mshopping-v1.25
+  tag: ""
+
+# Only used when autoscaling is disabled
+replicaCount: 2
+
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 25%
+    maxSurge: 100%
+
+service:
+  type: ClusterIP
+  port: 8080
+
+containerPort: 8080
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+readinessProbe:
+  httpGet:
+    path: /api/hello
+    port: 8080
+  initialDelaySeconds: 70
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 5
+
+livenessProbe:
+  httpGet:
+    path: /api/hello
+    port: 8080
+  initialDelaySeconds: 90
+  periodSeconds: 20
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 80
+
+ingress:
+  enabled: true
+  className: nginx
+  clusterIssuer: letsencrypt-prod
+  host: ""
+
+# Contents of application.properties, mounted at /app/config
+applicationProperties: ""
